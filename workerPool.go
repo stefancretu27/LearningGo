@@ -75,6 +75,14 @@ func (wp *WorkerPool[T]) sendJobs() {
 
 // Wait for all jobs to finish, then read results from channel, closing it in the end
 func (wp *WorkerPool[T]) readValues() {
+	/*
+	Deadlock risk when num_jobs > cap(wp.results)
+	In readValues(), you call wp.wg.Wait() before reading anything from wp.results.
+	If wg.Wait is called before reading from results chan only works because results has a buffer size equal to num_jobs (8). 
+	If you ever change results to a smaller buffer (or if workers emit multiple results per job), all workers will block trying to send to a full wp.results channel, 
+	while readValues() blocks waiting for wp.wg.Wait()—causing a classic deadlock.
+    Close wp.results inside a separate goroutine right after wp.wg.Wait(), and range over wp.results concurrently while workers are running.
+	*/
 	// 2. Close wp.results asynchronously once all workers finish
 	go func() {
 		wp.wg.Wait()
