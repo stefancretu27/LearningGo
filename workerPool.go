@@ -3,98 +3,152 @@ package main
 import (
 	"context"
 	"fmt"
-	"sync"
+	"strconv"
 	"time"
 )
 
 type Results[T any] struct {
-	err    error
 	result T
+	err    error
 }
 
 type WorkerPool[T any] struct {
 	num_workers uint16
-	ctx         context.Context
 	jobs        chan T
 	results     chan Results[T]
 	wg          sync.WaitGroup
 }
 
-func NewWorkerPool[T any](ctx context.Context, num_workers uint16, num_jobs uint16) *WorkerPool[T] {
+func NewWorkerPool[T any](num_jobs, num_workers uint16) *WorkerPool[T] {
 	return &WorkerPool[T]{
 		num_workers: num_workers,
-		ctx:         ctx,
 		jobs:        make(chan T, num_jobs),
-		results:     make(chan Results[T], num_jobs),
+		results:     make(chan Results[T], num_jobs/2),
+		wg:          sync.WaitGroup{},
 	}
 }
 
-func (wp *WorkerPool[T]) consumeJobs() {
-	for idx := range wp.num_workers {
-		wp.wg.Go(func() {
-			fmt.Println("Spawned worker:", idx)
-			// 1. Loop continuously until wp.jobs is closed and empty
-			for val := range wp.jobs {
+func (wp *WorkerPool[T]) sendJobs(ctx context.Context) {
+	defer close(wp.jobs)
+	select {
+	case <-ctx.Done():
+		fmt.Println("[sendJobs] context error:", ctx.Err())
+		return
+	default:
+		// Instantiate type T to use the instance as probe value for switch type, to send data according to the underlying type
+		var probeVal T
+
+		// Convert the probe value to interface, so it can extract the underlying type in switch
+		switch assertedVal := any(probeVal).(type) {
+		case int:
+			for idx := range cap(wp.jobs) {
 				select {
-				case <-wp.ctx.Done():
-					fmt.Printf("Worker %d cancelled: %v\n", idx, wp.ctx.Err())
+				case <-ctx.Done():
+					fmt.Println("[launchWorkers] context error:", ctx.Err())
 					return
-				case <-time.After(1 * time.Second): // Simulate cancellable work
-					fmt.Println("Worker:", idx, "sending result for", val)
-					wp.results <- Results[T]{
-						err:    nil,
-						result: val,
-					}
+				default:
+					wp.jobs <- any(assertedVal + idx).(T)
 				}
 			}
-		})
-
-	}
-}
-
-// Send jobs in the dedicated channel, using a type switch that asserts on a locally created instance to probe it's type.
-func (wp *WorkerPool[T]) sendJobs() {
-	//close jobs channel after sending all jobs
-	defer close(wp.jobs)
-	var probeVal T
-
-	// Go's type switch loses the concrete type when multiple types are listed in a single case, turning assertedVal into any
-	switch assertedVal := any(probeVal).(type) {
-	case int:
-		for idx := range cap(wp.jobs) {
-			// Go's type checker does not narrow generic type parameters inside a type switch => convert back to T
-			wp.jobs <- any(assertedVal + idx).(T)
-		}
-	case string:
-		for _ = range cap(wp.jobs) {
-			wp.jobs <- probeVal
+		case string:
+			assertedVal = "asserted value from probe value of type T"
+			for idx := range cap(wp.jobs) {
+				select {
+				case <-ctx.Done():
+					fmt.Println("[launchWorkers] context error:", ctx.Err())
+					return
+				default:
+					wp.jobs <- any(assertedVal + strconv.Itoa(idx)).(T)
+				}
+			}
 		}
 	}
-
 }
 
-// Wait for all jobs to finish, then read results from channel, closing it in the end
-func (wp *WorkerPool[T]) readValues() {
-	/*
-	Deadlock risk when num_jobs > cap(wp.results)
-	In readValues(), you call wp.wg.Wait() before reading anything from wp.results.
-	If wg.Wait is called before reading from results chan only works because results has a buffer size equal to num_jobs (8). 
-	If you ever change results to a smaller buffer (or if workers emit multiple results per job), all workers will block trying to send to a full wp.results channel, 
-	while readValues() blocks waiting for wp.wg.Wait()—causing a classic deadlock.
-    Close wp.results inside a separate goroutine right after wp.wg.Wait(), and range over wp.results concurrently while workers are running.
-	*/
-	// 2. Close wp.results asynchronously once all workers finish
-	go func() {
-		wp.wg.Wait()
-		close(wp.results)
-	}()
+func (wp *WorkerPool[T]) readResults(ctx context.Context) {
+	select {
+	case <-ctx.Done():
+		fmt.Println("[receiveData] context error:", ctx.Err())
+		return
+	default:
+		//Wait for all workers to finish and schedule channels closure safely afterwards. Especially needed when jobs and receive chans have different sizes.
+		// If jobs are pushed onto jobs dynamically (like incoming HTTP requests) until a shutdown signal occurs, the total count numJobs isn't known upfront.
+		// So, WaitGroup is done asynch to close chan to ensure immediate exit: readResults receives ok == false, withotu hitting ctx timeout.
+		// Safe backpressure for any buffer size: Even if results has a buffer of 0 (unbuffered) or 1, readResults drains it concurrently while wp.wg.Wait() 
+		// waits in its own goroutine, preventing any buffer-full deadlocks.
+		go func() {
+			once := sync.Once{}
+			once.Do(func() {
+				fmt.Println("[receiveData] Launched monitoring goroutine")
+			})
+			wp.wg.Wait()
+			defer close(wp.results)
+		}()
 
-	// 3. Drain results concurrently so workers never block on a full channel
-	idx := 0
-	for res := range wp.results {
-		fmt.Println("Read result:", idx, res.err, res.result)
-		idx++
+		//then access results
+		for {
+			select {
+			case <-ctx.Done():
+				fmt.Println("[receiveData] context error:", ctx.Err())
+				return
+			case res, ok := <-wp.results:
+				if ok {
+					fmt.Println("[receiveData] Received:", res.result, res.err)
+				} else {
+					fmt.Println("[receiveData] no more values were received")
+					return
+				}
+			}
+		}
 	}
 }
 
+func (wp *WorkerPool[T]) launchWorkers(ctx context.Context) {
+	for idx := range wp.num_workers {
+		select {
+		case <-ctx.Done():
+			fmt.Println("[launchWorkers] context error:", ctx.Err())
+			return
+		default:
+			wp.wg.Go(func() {
+				fmt.Println("[launchWorkers] Launched worker:", idx)
+				//Iterate through the jobs channel to access any available job. As more workers are spawned, the channel isn't drained by one goroutine
+				for job := range wp.jobs {
+					select {
+					case <-ctx.Done():
+						fmt.Println("[launchWorkers] context error:", ctx.Err())
+						return
+					default:
+						fmt.Println("[launchWorkers] worker", idx, "received job", job)
+						//Simulate further work
+						time.Sleep(1 * time.Second)
+						//Send result
+						wp.results <- Results[T]{
+							result: job,
+							err:    nil,
+						}
+					}
+				}
+			})
+		}
+	}
+}
 
+func main() {
+	const num_workers = 4
+	const num_jobs = 11
+	wp := NewWorkerPool[int](num_jobs, num_workers)
+
+	ctx, cfn := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cfn()
+
+	// Firstly launch worker goroutines which will block on receiving on jobs chan
+	wp.launchWorkers(ctx)
+
+	// Secondly, send the jobs
+	wp.sendJobs(ctx)
+
+	//Finally, read results
+	wp.readResults(ctx)
+
+}
