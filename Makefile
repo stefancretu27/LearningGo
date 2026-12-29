@@ -1,14 +1,17 @@
 BUILD_DIR := ./build
-EXE_NAME := learningGo
+EXE_NAME := learningGo.bin
 
 .PHONY: all clean build deploy run stop
 
 all: build
 
 build:
-	@echo "Building app: $@"
+	@echo "Cleaning build directory"
+	rm -rf $(BUILD_DIR)
+	@echo "Building app: $@/$(EXE_NAME)"
 	mkdir build
-	GOOS=windows GOARCH=amd64 go build -o $(BUILD_DIR)/$(EXE_NAME) ./*.go
+	GOARCH=amd64 go build -o $(BUILD_DIR)/$(EXE_NAME) ./*.go
+	chmod +x $(BUILD_DIR)/$(EXE_NAME)
 
 clean:
 	@echo "Cleaning build directory"

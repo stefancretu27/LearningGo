@@ -1,4 +1,10 @@
-package go_didactical_apps
+package main
+
+import (
+	"sync"
+	"fmt"
+	"time"
+)
 
 /*
 * 1. Channels:
@@ -125,7 +131,7 @@ type Synch struct {
 	condVar *sync.Cond
 }
 
-func NewSync() *Synch {
+func NewSynch() *Synch {
 	s := &Synch{}
 	s.condVar = sync.NewCond(&s.mtx)
 	return s
@@ -201,18 +207,18 @@ func ConsumerRWMtx(rws *RWSynch, slice *[]int, title string) {
 func SynchMechanisms() {
 	var wg sync.WaitGroup
 	synchChan := make(chan struct{})
-	buffChan := make(chan uint, 4)
+	buffChan := make(chan int, 4)
 
 	// Synch Channel + wait group
 	wg.Add(2)
 	go func() {
 		defer wg.Done()
 		ProducerSynchChannel(buffChan, synchChan)
-	}
+	}()
 	go func() {
 		defer wg.Done()
 		ConsumerSynchChannel(buffChan, synchChan)
-	}
+	}()
 	wg.Wait()
 
 	// Semaphore + wait group
@@ -282,7 +288,7 @@ func SynchMechanisms() {
 			defer waitGroup.Done()
 			//target function not invoked in place. rather a function literal is passed as arg to sync.Do
 			syncOnce.Do(func(){counter++})
-		}
+		}()
 	}
 	waitGroup.Wait()
 

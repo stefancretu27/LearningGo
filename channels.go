@@ -1,5 +1,11 @@
-package go_didactical_apps
+package main
 
+import (
+	"time"
+	"fmt"
+	"sync/atomic"
+	"sync"
+)
 /*
 * 1. Channels:
 *	- act like a thread-safe ( entail synchronized read-write), typed (all elements have same type) FIFO queue, used for goroutines communication
@@ -182,11 +188,11 @@ func Channels() {
 	wg.Add(2)
 	go func() {
 		defer wg.Done()
-		Producer(bufChan)
+		ProducerBufChan(bufChan)
 	}()
 	go func() {
 		defer wg.Done()
-		Consumer(bufChan)
+		ConsumerBufChan(bufChan)
 	}()
 	wg.Wait()
 

@@ -1,4 +1,12 @@
-package go_didactical_apps
+package main
+
+
+import (
+	"time"
+	"fmt"
+	"sync"
+	"context"
+)
 
 /*
 * Context:
@@ -282,18 +290,19 @@ func AboutContext() {
 	//context.WithValue
 	key := keyType("context key")
 	ctxValue := context.WithValue(context.Background(), key, "context value")
-	waitGroup.Add(6)
+	var wg sync.WaitGroup
+	wg.Add(6)
 	for idx := 0; idx < 5; idx++ {
 		go func() {
-			defer waitGroup.Done()
+			defer wg.Done()
 			accessCtxValue(ctxValue, key, idx)
 		}()
 	}
 	key2 := keyType("child context key")
 	ctxValue2 := context.WithValue(ctxValue, key2, "child context value")
 	go func() {
-		defer waitGroup.Done()
+		defer wg.Done()
 		fmt.Println("child get parent context value:", ctxValue2.Value(key), " | child get context value:", ctxValue2.Value(key2))
 	}()
-	waitGroup.Wait()
+	wg.Wait()
 }

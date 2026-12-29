@@ -1,4 +1,4 @@
-package go_didactical_apps
+package main
 
 /**
 * 1. A programming paradigm is a fundamental style or approach to programming. It defines how you structure and organize your code, and how you think about solving problems.

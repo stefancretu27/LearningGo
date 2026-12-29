@@ -1,4 +1,8 @@
-package go_didactical_apps
+package main
+
+import (
+	"fmt"
+)
 
 /*
 *  Interface:
@@ -538,7 +542,7 @@ func NestedStructs() {
 	TestPolymorphism(ni, -3)
 }
 
-func main() {
+func Interfaces() {
 	NestedStructs()
 
 	FuncIfaceImpl()

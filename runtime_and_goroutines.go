@@ -1,9 +1,10 @@
-package go_didactical_apps
+package main
 
 import (
 	"fmt"
 	"runtime"
 	"sync"
+	"time"
 )
 
 	/**
@@ -191,7 +192,7 @@ func GoRuntimeAndGoroutines() {
 	// 1. launch and forget (fire and forget): start a groutine and don't wait for it, as no result or value is wated from it
 	go func() {
 		fmt.Println("Launch and forget: do not wait for the goroutine, from the goroutine it was started from!")
-	}
+	}()
 
 	/* 2. Encapsulate concurrent work in a separate function, whose call is managed by an anonymous function started as a goroutine
 	* Adavantages:
@@ -248,7 +249,7 @@ func GoRuntimeAndGoroutines() {
 	*	- an approach is to use sync.WaitGroup, which acts as a barrier, as shown above and beneath
 	*/
 	// Allocate a new channel, as the previous one is closed
-	intBufferedChan := make(chan int, 5)
+	intBufferedChan = make(chan int, 5)
 	waitGroup.Add(2)
 	go func(bufferedChan chan int) {
 		defer waitGroup.Done()
@@ -268,7 +269,7 @@ func GoRuntimeAndGoroutines() {
 	waitGroup.Add(2)
 	go func(bufferedChan chan int) {
 		defer waitGroup.Done()
-		producer(intBufferedChan)
+		//producer(intBufferedChan)
 	}(intBufferedChan)
 	/*
 	* 7. Use select with default case to avoid waiting forever (blocking)
@@ -284,7 +285,7 @@ func GoRuntimeAndGoroutines() {
 	waitGroup.Add(2)
 	go func(bufferedChan chan int) {
 		defer waitGroup.Done()
-		producer(intBufferedChan)
+		//producer(intBufferedChan)
 	}(intBufferedChan)
 	/*
 	* 8. Use select with case for timeout ( <-time.After(timeout)) to avoid waiting forever (blocking)

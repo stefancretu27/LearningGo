@@ -1,5 +1,11 @@
-package go_didactical_apps
+package main
 
+import (
+	"fmt"
+	"strconv"
+	"sync"
+	"reflect"
+)
 /**
 * 1. A programming paradigm is a fundamental style or approach to programming. It defines how you structure and organize your code, and how you think about solving problems.
 * Some common paradigms include:
@@ -552,7 +558,7 @@ func goBasics(){
 	intLiteral := 42
 	intLiteralOctal := 0_657
 	fmt.Println("int literal with underscore:", intLiteral, intLiteralOctal)
-	fmt.Println(1.e+0	6.67428e-11		1E6		.25		.12345E+5	1_5.)
+	//fmt.Println(1.e+0	6.67428e-11		1E6		.25		.12345E+5	1_5.)
 
 	Arrays()
 	Slices()

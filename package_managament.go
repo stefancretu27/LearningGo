@@ -1,4 +1,4 @@
-package go_didactical_apps
+package main
 
 
 /*
