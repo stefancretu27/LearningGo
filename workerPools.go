@@ -202,3 +202,21 @@ func (wp *workerPoolImpl[T]) ReceiveResults(ctx context.Context) {
 		}
 	}
 }
+
+func WorkerPools() {
+	simpleWorkerPoolFlow()
+	const num_jobs = 11
+	const num_workers = 4
+	wpInt := NewWorkerPool[int](num_workers, num_jobs)
+	ctx, cfn := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cfn()
+
+	//Start all workers to wait for jobs
+	wpInt.LaunchWorkers(ctx)
+
+	//Then send jobs using the internal jobs channel. Each worker will process one job at a time
+	wpInt.SendJobs(ctx)
+
+	//Finally, read results
+	wpInt.ReceiveResults(ctx)
+}
