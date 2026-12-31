@@ -1,39 +1,45 @@
 package main
 
-
 import (
-	"time"
+	"context"
 	"fmt"
 	"sync"
-	"context"
+	"time"
 )
 
 /*
 * Context:
-*	- interface that allows to:
+*	- the "context" package defines the Context interface, which defines methods that allow to:
 *		> Cancel operations early (e.g., if a client disconnects).
 *		> Set timeouts or deadlines for operations.
-*		> Pass request-scoped values (like user IDs, trace IDs).
+*		> Pass request-scoped values (like user IDs, trace IDs) between APIs or processes
+*	- use case: control the lifecycle of operations, not the direction of communication, providing control and time limitation for outgoing requests
+* and incoming responses, in client-server architetcure, being passed as argument to requests-responses.
+* 	- requests: the client apps communicating with a server define a context for their requests, to control the requests' lifetime and allowing for
+* their manual cancellation
+* 	- responses: they don't use separate contexts, as they reuses the context received from the request, eventually passing it further, especially
+* when it bears deadline or value
+*	- its implementation is safe for concurrency, a context belonging to a request's lifecycle, not to an individual client request/server response/goroutine
 *
-*	- defined as:
+*	- the interface methods are defined as:
 *		type Context interface {
-*    		Deadline() (deadline time.Time, ok bool)
-*    		Done() <-chan struct{}
-*   		Err() error
-*   		Value(key any) any
+*    		Deadline() (deadline time.Time, ok bool)	// if set, it returns the time point associated with context deadline and true
+*    		Done() <-chan struct{}						// method acessing the underlying implementation channel used to signal ctx cancellation/deadline
+*   		Err() error									// returns context.DeadlineExceeded or context.Canceled
+*   		Value(key any) any							// returns value associated with a predefined key
 *		}
 *	- methods:
 *		1. Deadline()
 *			- returns the time when the context will be automatically cancelled.
 *			- if no deadline is set, ok is false.
 *		2. Done()
-*			- returns a receive-only channel (<-chan struct{}), but it's not stored in the interface — it's returned by the underlying implementation
-*		that is a struct implementing the interface, named cancelCtx. It's defined inside the context package. 
+*			- returns a receive-only channel (<-chan struct{}), returned by the underlying implementation,
+*		that is a struct implementing the interface, named cancelCtx. It's defined inside the context package.
 *			- it is closed when the context is cancelled or times out.
 *			- goroutines can select on this to know when to stop.
 *		3. Err()
-*			- returns the reason for cancellation 
-*			- context.Canceled if manually cancelled 
+*			- returns the reason for cancellation
+*			- context.Canceled if manually cancelled
 *			- context.DeadlineExceeded if timed out
 *			- nil if still active.
 *		4. Value(key)
@@ -41,20 +47,21 @@ import (
 *			- used for request-scoped data (e.g., user ID, trace ID).
 *
 *	- context.Background() is considered the default context in Go, the parent context for all contexts: it has no deadline, no cancellation, and no values.
-*	Basically, it does nothing, just the parent for other contexts.
+*	Basically, it does nothing, just the parent for other contexts, that can be derived from it downstream.
 *
-*	- Go does not implicitly associate any context with main() or goroutines. The context must be explicitly passed as argument if you want cancellation, 
+*	- Go does not implicitly associate any context with main() or goroutines. The context must be explicitly passed as argument if you want cancellation,
 *	deadlines, or scoped values. If goroutines are launched without passing a context, they will run independently and cannot be cancelled externally.
 *
-*	- Context is an interface, and in Go, interfaces are reference types. Passing it by value means you're passing a reference to the underlying context object, 
+*	- Context is an interface and, in Go, interfaces are reference types. Passing it by value means you're passing a reference to the underlying context object,
 *	not copying the entire structure. That said, the context should always be passed by value.
 *
-*	- context is implemented using a tree-like structure, as each created Context can have a parent. When calling context.WithCancel, WithTimeout, or WithDeadline, 
-*	a child context is created. Cancelling a parent context automatically cancels all its children. The cancellation is propagated using channels 
+*	- context is implemented using a tree-like structure, as each created Context can have a parent. When calling context.WithCancel, WithTimeout, or WithDeadline,
+*	a child context is created. Cancelling a parent context automatically cancels all its children. The cancellation is propagated using channels
 *	(Done() <-chan struct{}), which goroutines can listen to. The implementation is safe for concurrency.
 *
 * Context types:
 * 1. context.Background
+*	- default context in Go, parent for all contexts
 *	- use case: used when no cancellation or timeout is needed. Ideal for initializing clients, servers, or long-lived processes.
 *	- does nothing, as it has no cancellation, no deadline and carries no values, being parent for other contexts
 *	- declaration: ctx := context.Background()
@@ -63,7 +70,7 @@ import (
 *	- placeholder when you don’t yet know what context to use. Useful during development or when refactoring.
 *	- declaration: ctx := context.TODO()
 *
-* 3. context.WithCancel(parent)
+* 3. context.WithCancel(parent_ctx)
 *	- use case: allows manual cancellation of operations. Useful when you want to stop work early (e.g., user aborts a request).
 *	- declaration: ctx, cancel := context.WithCancel(context.Background())
 *				   defer cancel()
@@ -75,15 +82,15 @@ import (
 *		> Propagates cancellation to all child contexts.
 *		> Signals goroutines waiting on ctx.Done() to stop work.
 *
-* 4. context.WithTimeout(parent, duration)
-*	- use case: automatically cancels context after a timeout, or when cancelFunc is closed, whichever occurs first. 
+* 4. context.WithTimeout(parent_ctx, duration)
+*	- use case: automatically cancels context after a timeout, or when cancelFunc is closed, whichever occurs first.
 *	- ideal for network calls, database queries, or time-sensitive operations.
 *	- a time interval/duration is passed as second argument
 *	- syntax: ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 * 			  defer cancel()
-*	- ctx.Err() will return "context.DeadlineExceeded" if the timeout expired. Or "context canceled" if it was manually cancelled.
+*	- ctx.Err() will return "context.DeadlineExceeded" if the timeout expired. Or "context.Canceled" if it was manually cancelled.
 *
-* 5. context.WithDeadline(parent, time)
+* 5. context.WithDeadline(parent, time_point)
 *	- use case: automatically cancels context at a specific time.
 *	- a time point is passed as second argument
 *	- syntax: deadline := time.Now().Add(2 * time.Second)
@@ -92,16 +99,16 @@ import (
 *	- when the parent context is another context with deadline, or a context with timeout, the deadline of the newly created context
 *	is the earliest of the times in the such-created inheritance chain. Thus, it is ensured the child context doesn't outlive the parent
 *
-* 6. context.WithValue(parent, value):
+* 6. context.WithValue(parent_ctx, key, value):
 *	- context meant for passing request-scoped data (like user IDs, auth tokens, deadlines) downstream
 *	- context values are immutable: once set a value in a context using context.WithValue, it cannot be changed
 *	- declaration: type keyType string  - use a custom type to avoid key conflicts
 *				   key := keyType("context key") - define a key, allocating memory and providing value
 *				   ctxValue := context.WithValue(context.Background(), key, 27) - create context specifying the key and the value
-*	- a context can carrey multiple key-value pairs, only in cases it is created from a parent context that also carries key-value pair(s).
-*	Thus, leading to a sort of inheritance chain in terms of key-values pairs.
+*	- a context can carry only one key-value pair. It can have multiple key-value pairs, only in cases it is created from a parent context that also
+* carries key-value pair(s). Thus, leading to a sort of inheritance chain in terms of key-values pairs.
 *	- if created from context.Background(), a context with value yields only one key-value pair.
-*/
+ */
 
 func CtxCancel() {
 	ctx, cancelFunc := context.WithCancel(context.Background())
@@ -149,13 +156,11 @@ func CtxCancel() {
 func CtxTimeout(timeoutVal time.Duration) {
 	ctx, cancelFunc := context.WithTimeout(context.Background(), timeoutVal)
 	fmt.Println("[CtxTimeout] Created context with timeout, which is of type time.Duration, representing a time interval for the context's lifespan")
+	defer cancelFunc()
 
-	var wg sync.WaitGroup
-	wg.Add(2)
 	unbufChan := make(chan int)
 
 	go func(sendChan chan<- int, size int) {
-		defer wg.Done()
 
 		if ctxD, hasDeadline := ctx.Deadline(); hasDeadline {
 			fmt.Println("[CtxTimeout] Context has timeout: ", ctxD.String())
@@ -168,31 +173,26 @@ func CtxTimeout(timeoutVal time.Duration) {
 		close(unbufChan)
 	}(unbufChan, 7)
 
-	go func(recvChan <-chan int) {
-		defer wg.Done()
-		for {
-			select {
-			case <-ctx.Done():
-				fmt.Println("[CtxTimeout] ctx.Done(): ", ctx.Err())
-				return
+	for {
+		select {
+		case <-ctx.Done():
+			fmt.Println("[CtxTimeout] ctx.Done(): ", ctx.Err())
+			return
 
-			case <-time.After(timeoutVal):
-				fmt.Println("[CtxTimeout] timeout issued by time.After: ", ctx.Err())
-				return
+		case <-time.After(timeoutVal):
+			fmt.Println("[CtxTimeout] timeout issued by time.After: ", ctx.Err())
+			return
 
-			case val, isOpen := <-recvChan:
-				if isOpen {
-					fmt.Println("[CtxTimeout] recv val: ", val)
-				} else {
-					fmt.Println("[CtxTimeout] recv channel is closed")
-					return
-				}
+		case val, isOpen := <-unbufChan:
+			if isOpen {
+				fmt.Println("[CtxTimeout] recv val: ", val)
+			} else {
+				fmt.Println("[CtxTimeout] recv channel is closed")
+				return
 			}
 		}
-	}(unbufChan)
+	}
 
-	wg.Wait()
-	cancelFunc()
 }
 
 func CtxDeadline(timeoutVal time.Duration) {
@@ -250,7 +250,7 @@ func CtxDeadline(timeoutVal time.Duration) {
 }
 
 func CtxValue() {
-	//define custom type for key
+	//define custom type for key to avoid key conflicts
 	type keyT string
 
 	key := keyT("context key")
@@ -275,6 +275,43 @@ type keyType string
 func accessCtxValue(ctx context.Context, key keyType, grtnId int) {
 	value := ctx.Value(key)
 	fmt.Println("[accessCtxValue]:", value, grtnId)
+}
+
+func CtxChain() {
+	ctxT, cfnT := context.WithTimeout(context.Background(), 7*time.Second)
+	defer cfnT()
+
+	top_deadline, _ := ctxT.Deadline()
+
+	ctxD, cfnD := context.WithDeadline(ctxT, time.Now().Add(2*time.Second))
+	defer cfnD()
+
+	if deadline, ok := ctxD.Deadline(); ok {
+		fmt.Println("[CtxChain] ctx with deadline", time.Until(deadline), "created from ctx with timeout", time.Until(top_deadline))
+	}
+
+	ctxT2, cfnT2 := context.WithTimeout(ctxD, 5*time.Second)
+	defer cfnT2()
+
+	if deadline, ok := ctxT2.Deadline(); ok {
+		fmt.Println("[CtxChain] ctx with deadline", time.Until(deadline), "created using 5s from ctx with deadline 2s")
+	}
+
+	type keyInt int
+	keyI := keyInt(27)
+	ctxValKeyInt := context.WithValue(ctxD, keyI, -100)
+	storedValueKeyInt := ctxValKeyInt.Value(keyI)
+	fmt.Println("[CtxChain] top ctx stored value:", storedValueKeyInt, "with key", keyI, "created from context with deadline")
+	if d, hasD := ctxValKeyInt.Deadline(); hasD {
+		fmt.Println("[CtxChain] top ctx parent context deadline:", time.Until(d))
+	}
+
+	type keyRune rune
+	keyR := keyRune('e')
+	ctxValKeyRune := context.WithValue(ctxValKeyInt, keyR, "2.7182")
+	storedValueKeyRune := ctxValKeyRune.Value(keyR)
+	storedValueKeyInt = ctxValKeyRune.Value(keyI)
+	fmt.Println("[CtxChain] context with value created from context with value", storedValueKeyRune, "with key", string(keyR), storedValueKeyInt, "with key", keyI)
 }
 
 func AboutContext() {
@@ -305,4 +342,6 @@ func AboutContext() {
 		fmt.Println("child get parent context value:", ctxValue2.Value(key), " | child get context value:", ctxValue2.Value(key2))
 	}()
 	wg.Wait()
+
+	CtxChain()
 }
